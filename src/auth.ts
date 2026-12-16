@@ -33,6 +33,41 @@ function configuredAdminPassword(): string {
   return process.env.ADMIN_INITIAL_PASSWORD?.trim() ?? ""
 }
 
+const loginGuard = globalThis as unknown as {
+  loginFailures?: Map<string, { count: number; resetAt: number }>
+}
+
+function loginAttemptKey(username: string): string {
+  return username.trim().toLowerCase()
+}
+
+function loginIsLimited(username: string): boolean {
+  const store = (loginGuard.loginFailures ??= new Map())
+  const row = store.get(loginAttemptKey(username))
+  if (!row) return false
+  if (row.resetAt < Date.now()) {
+    store.delete(loginAttemptKey(username))
+    return false
+  }
+  return row.count >= 8
+}
+
+function noteLoginFailure(username: string) {
+  const key = loginAttemptKey(username)
+  const store = (loginGuard.loginFailures ??= new Map())
+  const now = Date.now()
+  const row = store.get(key)
+  if (!row || row.resetAt < now) {
+    store.set(key, { count: 1, resetAt: now + 15 * 60 * 1000 })
+    return
+  }
+  row.count += 1
+}
+
+function clearLoginFailures(username: string) {
+  loginGuard.loginFailures?.delete(loginAttemptKey(username))
+}
+
 function buildAuth(secret: string): AuthBundle {
   return NextAuth({
     secret,
@@ -49,11 +84,14 @@ function buildAuth(secret: string): AuthBundle {
           if (!parsed.success) return null
 
           const { username, password } = parsed.data
+          if (loginIsLimited(username)) return null
+
           const initialPassword = configuredAdminPassword()
           const email = username.includes("@") ? username : "admin@pickpoint.local"
 
           if (resolveDatabaseUrl() === "") {
             if (initialPassword !== "" && password === initialPassword) {
+              clearLoginFailures(username)
               return {
                 id: "local-admin",
                 email,
@@ -61,6 +99,7 @@ function buildAuth(secret: string): AuthBundle {
                 isAdmin: true,
               }
             }
+            noteLoginFailure(username)
             return null
           }
 
@@ -83,8 +122,12 @@ function buildAuth(secret: string): AuthBundle {
               isValid = true
             }
 
-            if (!isValid) return null
+            if (!isValid) {
+              noteLoginFailure(username)
+              return null
+            }
 
+            clearLoginFailures(username)
             return {
               id: "admin-user",
               email,
@@ -93,6 +136,7 @@ function buildAuth(secret: string): AuthBundle {
             }
           } catch {
             console.error("Auth authorize error")
+            noteLoginFailure(username)
             return null
           }
         },

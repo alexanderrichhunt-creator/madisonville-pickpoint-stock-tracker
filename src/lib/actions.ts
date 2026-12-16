@@ -376,6 +376,11 @@ export async function addSuggestion(data: {
     throw new Error('Suggested count is invalid.')
   }
 
+  const existingCount = await prisma.suggestion.count()
+  if (existingCount >= 200) {
+    throw new Error('The suggestion list is full. An admin can remove old requests.')
+  }
+
   await prisma.suggestion.create({
     data: {
       name,
