@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { auth } from "@/auth"
 import {
   seedDatabaseIfEmpty,
   ensureAdminUser,
@@ -12,6 +13,14 @@ export const runtime = "nodejs"
 
 export async function GET() {
   try {
+    const session = await auth()
+    if (!session?.user?.isAdmin) {
+      return NextResponse.json(
+        { success: false, error: "Admin sign-in required." },
+        { status: 401 }
+      )
+    }
+
     if (resolveDatabaseUrl() === "") {
       return NextResponse.json(
         {

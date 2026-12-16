@@ -36,7 +36,6 @@ import {
   seedDatabaseIfEmpty as serverSeedDatabaseIfEmpty,
   getSharedBackendStatus,
   refreshInventoryData,
-  ensureAdminUser,
 } from "@/lib/actions";
 import { ActivityEntry } from "@/types/activity";
 import { Medication } from "@/types/medication";
@@ -49,6 +48,7 @@ interface InventoryContextValue {
   lastUpdated: string;
   dataAsOfLabel: string;
   isAdmin: boolean;
+  isStaff: boolean;
   isHydrated: boolean;
 
   // Machine capacity
@@ -107,6 +107,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
 
   // Admin only after explicit login (never default to admin on startup)
   const isAdmin = session?.user?.isAdmin === true;
+  const isStaff = session?.user?.isStaff === true || isAdmin;
   const currentUser = useMemo(
     () =>
       session?.user
@@ -165,9 +166,6 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      if (!status.sampleData) {
-        await ensureAdminUser();
-      }
       const data = await refreshInventoryData();
       if (data) {
         applyRemoteData(data);
@@ -644,6 +642,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
       lastUpdated,
       dataAsOfLabel,
       isAdmin,
+      isStaff,
       isHydrated,
 
       totalSlots,
@@ -686,6 +685,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
       lastUpdated,
       dataAsOfLabel,
       isAdmin,
+      isStaff,
       isHydrated,
       totalSlots,
       occupiedSlots,

@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto"
 import NextAuth from "next-auth"
 import Credentials from "next-auth/providers/credentials"
 import bcrypt from "bcryptjs"
@@ -14,11 +15,13 @@ declare module "next-auth" {
       email?: string | null
       image?: string | null
       isAdmin: boolean
+      isStaff: boolean
     }
   }
 
   interface User {
     isAdmin: boolean
+    isStaff: boolean
   }
 }
 
@@ -68,6 +71,16 @@ function clearLoginFailures(username: string) {
   loginGuard.loginFailures?.delete(loginAttemptKey(username))
 }
 
+function passwordsMatch(input: string, expected: string): boolean {
+  const left = createHash("sha256").update(input).digest()
+  const right = createHash("sha256").update(expected).digest()
+  return timingSafeEqual(left, right)
+}
+
+function staffPassword(): string {
+  return process.env.STAFF_PASSWORD?.trim() ?? ""
+}
+
 function buildAuth(secret: string): AuthBundle {
   return NextAuth({
     secret,
@@ -86,6 +99,22 @@ function buildAuth(secret: string): AuthBundle {
           const { username, password } = parsed.data
           if (loginIsLimited(username)) return null
 
+          if (username.trim().toLowerCase() === "staff") {
+            const expected = staffPassword()
+            if (expected !== "" && passwordsMatch(password, expected)) {
+              clearLoginFailures(username)
+              return {
+                id: "staff-user",
+                email: "staff@pickpoint.local",
+                name: "Staff",
+                isAdmin: false,
+                isStaff: true,
+              }
+            }
+            noteLoginFailure(username)
+            return null
+          }
+
           const initialPassword = configuredAdminPassword()
           const email = username.includes("@") ? username : "admin@pickpoint.local"
 
@@ -97,6 +126,7 @@ function buildAuth(secret: string): AuthBundle {
                 email,
                 name: "Administrator",
                 isAdmin: true,
+                isStaff: true,
               }
             }
             noteLoginFailure(username)
@@ -133,6 +163,7 @@ function buildAuth(secret: string): AuthBundle {
               email,
               name: "Administrator",
               isAdmin: true,
+              isStaff: true,
             }
           } catch {
             console.error("Auth authorize error")
@@ -151,13 +182,16 @@ function buildAuth(secret: string): AuthBundle {
         if (user) {
           token.id = user.id
           token.isAdmin = user.isAdmin === true
+          token.isStaff = user.isStaff === true || user.isAdmin === true
         }
         return token
       },
       async session({ session, token }) {
         if (session.user) {
-          session.user.id = token.id as string
-          session.user.isAdmin = token.isAdmin === true
+          const claims = token as { id?: string; isAdmin?: boolean; isStaff?: boolean }
+          session.user.id = claims.id ?? ""
+          session.user.isAdmin = claims.isAdmin === true
+          session.user.isStaff = claims.isStaff === true || claims.isAdmin === true
         }
         return session
       },
@@ -168,7 +202,12 @@ function buildAuth(secret: string): AuthBundle {
 let bundlePromise: Promise<AuthBundle> | undefined
 
 export function getAuthBundle(): Promise<AuthBundle> {
-  bundlePromise ??= resolveAuthSecret().then((secret) => buildAuth(secret))
+  bundlePromise ??= resolveAuthSecret()
+    .then((secret) => buildAuth(secret))
+    .catch((error: unknown) => {
+      bundlePromise = undefined
+      throw error
+    })
   return bundlePromise
 }
 

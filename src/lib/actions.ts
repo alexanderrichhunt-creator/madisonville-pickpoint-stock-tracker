@@ -41,12 +41,46 @@ async function requireLiveInventory() {
   }
 }
 
+async function requireStaff() {
+  const session = await auth()
+  if (session?.user?.isStaff !== true && session?.user?.isAdmin !== true) {
+    throw new Error('Sign in required')
+  }
+  return session.user
+}
+
 async function requireAdmin() {
   const session = await auth()
   if (!session?.user?.isAdmin) {
     throw new Error('Unauthorized: Admin access required')
   }
   return session.user
+}
+
+const suggestionWrites = globalThis as unknown as {
+  suggestionWrites?: Map<string, { count: number; resetAt: number }>
+}
+
+function suggestionRateLimited(userId: string): boolean {
+  const store = (suggestionWrites.suggestionWrites ??= new Map())
+  const row = store.get(userId)
+  if (!row) return false
+  if (row.resetAt < Date.now()) {
+    store.delete(userId)
+    return false
+  }
+  return row.count >= 20
+}
+
+function noteSuggestionWrite(userId: string) {
+  const store = (suggestionWrites.suggestionWrites ??= new Map())
+  const now = Date.now()
+  const row = store.get(userId)
+  if (!row || row.resetAt < now) {
+    store.set(userId, { count: 1, resetAt: now + 10 * 60 * 1000 })
+    return
+  }
+  row.count += 1
 }
 
 async function getSetting(key: string): Promise<string | undefined> {
@@ -77,6 +111,7 @@ export type SharedBackendStatus = {
 }
 
 export async function getSharedBackendStatus(): Promise<SharedBackendStatus> {
+  await requireStaff()
   if (!isSharedMode()) {
     return {
       mode: 'local',
@@ -126,6 +161,7 @@ export async function getSharedBackendStatus(): Promise<SharedBackendStatus> {
 }
 
 export async function refreshInventoryData() {
+  await requireStaff()
   if (!isSharedMode()) return null
 
   requireDatabaseUrl()
@@ -161,6 +197,7 @@ export async function refreshInventoryData() {
 }
 
 export async function getMedications() {
+  await requireStaff()
   if (!isSharedMode()) return SEED_MEDICATIONS
   requireDatabaseUrl()
   const rows = await prisma.medication.findMany({ orderBy: { name: 'asc' } })
@@ -168,6 +205,7 @@ export async function getMedications() {
 }
 
 export async function getActivityLog() {
+  await requireStaff()
   if (!isSharedMode()) return []
   requireDatabaseUrl()
   const rows = await prisma.activityLog.findMany({ orderBy: { timestamp: 'desc' } })
@@ -175,6 +213,7 @@ export async function getActivityLog() {
 }
 
 export async function getSuggestions() {
+  await requireStaff()
   if (!isSharedMode()) return []
   requireDatabaseUrl()
   const rows = await prisma.suggestion.findMany({ orderBy: { requestedAt: 'desc' } })
@@ -182,6 +221,7 @@ export async function getSuggestions() {
 }
 
 export async function getAppSettings() {
+  await requireStaff()
   if (!isSharedMode()) {
     return { totalSlots: 90, dataAsOf: SEED_METADATA.dataAsOf }
   }
@@ -351,8 +391,12 @@ export async function addSuggestion(data: {
   notes?: string
   requestedBy?: string
 }) {
+  const user = await requireStaff()
   requireDatabaseUrl()
   await requireLiveInventory()
+  if (suggestionRateLimited(user.id)) {
+    throw new Error('Too many suggestions were sent. Try again in a few minutes.')
+  }
 
   const name = data.name?.trim() ?? ''
   const strength = data.strength?.trim() ?? ''
@@ -391,6 +435,7 @@ export async function addSuggestion(data: {
       requestedBy,
     },
   })
+  noteSuggestionWrite(user.id)
   revalidatePath('/')
   return true
 }
@@ -485,6 +530,7 @@ export async function resetToSeed() {
 }
 
 export async function seedDatabaseIfEmpty() {
+  await requireStaff()
   requireDatabaseUrl()
   // A published app without the existing clinic database must not invent stock.
   if (isPublishedApp() && !usesExternalInventoryDatabase()) return false
@@ -520,6 +566,7 @@ export async function seedDatabaseIfEmpty() {
 }
 
 export async function ensureAdminUser() {
+  await requireAdmin()
   if (!isSharedMode()) return true
   requireDatabaseUrl()
   if (await isSampleInventoryMode()) return false
