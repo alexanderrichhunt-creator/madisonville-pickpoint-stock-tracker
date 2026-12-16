@@ -1,56 +1,67 @@
-import { NextResponse } from 'next/server'
-import bcrypt from 'bcryptjs'
+import { NextResponse } from "next/server"
+import { auth } from "@/auth"
 import {
   seedDatabaseIfEmpty,
   ensureAdminUser,
   refreshInventoryData,
-} from '@/lib/actions'
-import { prisma } from '@/lib/prisma'
+} from "@/lib/actions"
+import { prisma } from "@/lib/prisma"
+import { isPublishedApp, resolveDatabaseUrl, usesExternalInventoryDatabase } from "@/lib/database-url"
+
+export const dynamic = "force-dynamic"
+export const runtime = "nodejs"
 
 export async function GET() {
   try {
-    if (!process.env.DATABASE_URL) {
+    const session = await auth()
+    if (!session?.user?.isAdmin) {
+      return NextResponse.json(
+        { success: false, error: "Admin sign-in required." },
+        { status: 401 }
+      )
+    }
+
+    if (resolveDatabaseUrl() === "") {
       return NextResponse.json(
         {
           success: false,
-          error: 'DATABASE_URL is not set on Render.',
-          hint: 'Add your Neon Postgres connection string (same pattern as Branch Secretary Tool).',
+          error: "No database is configured.",
         },
         { status: 500 }
       )
     }
 
     await prisma.$queryRaw`SELECT 1`
-    const seeded = await seedDatabaseIfEmpty()
-    await ensureAdminUser()
 
-    const initialPassword = process.env.ADMIN_INITIAL_PASSWORD || 'mpp2026'
-    const existingHash = await prisma.appSetting.findUnique({
-      where: { key: 'admin_password_hash' },
-    })
-    if (!existingHash) {
-      await prisma.appSetting.create({
-        data: {
-          key: 'admin_password_hash',
-          value: await bcrypt.hash(initialPassword, 10),
-        },
+    if (isPublishedApp()) {
+      const count = await prisma.medication.count()
+      const sampleData = count === 0 && !usesExternalInventoryDatabase()
+      return NextResponse.json({
+        success: !sampleData,
+        sampleData,
+        medicationCount: count,
+        message: sampleData
+          ? "Live clinic data is still in the external Postgres database. Set INVENTORY_DATABASE_URL to that connection string. Nothing was written."
+          : "Database is reachable. Nothing was written.",
       })
     }
 
+    const seeded = await seedDatabaseIfEmpty()
+    await ensureAdminUser()
     const data = await refreshInventoryData()
 
     return NextResponse.json({
       success: true,
-      message: 'Bootstrap complete.',
+      message: "Bootstrap complete.",
       seeded,
       medicationCount: data?.medications.length ?? 0,
-      login: {
-        username: 'admin',
-        password: initialPassword,
-      },
+      sampleData: data?.sampleData ?? false,
     })
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Failed to bootstrap'
-    return NextResponse.json({ success: false, error: message }, { status: 500 })
+  } catch {
+    console.error("Bootstrap failed")
+    return NextResponse.json(
+      { success: false, error: "Failed to bootstrap" },
+      { status: 500 }
+    )
   }
 }

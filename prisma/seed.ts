@@ -47,7 +47,6 @@ async function main() {
     ],
   })
 
-  // Ensure default admin user for Auth.js login (username "admin", initial password "mpp2026")
   const adminEmail = "admin@pickpoint.local"
   const existingAdmin = await prisma.user.findUnique({ where: { email: adminEmail } })
   if (!existingAdmin) {
@@ -58,7 +57,7 @@ async function main() {
         isAdmin: true,
       },
     })
-    console.log("Created default admin user (admin / mpp2026)")
+    console.log("Created default admin user record")
   }
 
   console.log('Seeding completed successfully!')

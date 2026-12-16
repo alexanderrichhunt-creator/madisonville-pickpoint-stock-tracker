@@ -6,7 +6,7 @@ import { useInventoryStore } from "@/hooks/use-inventory-store";
 import { isLocalMode } from "@/lib/runtime-mode";
 
 export function SharedSyncBanner() {
-  const { sharedConnected, sharedError, refreshFromServer, isRefreshing } =
+  const { sharedConnected, sharedError, sampleData, refreshFromServer, isRefreshing } =
     useInventoryStore();
 
   if (isLocalMode) {
@@ -15,6 +15,20 @@ export function SharedSyncBanner() {
         <strong>Local mode</strong> — changes stay on this computer only. Other
         staff will not see your updates until you deploy online (
         <code>DEPLOY-ONLINE.md</code>).
+      </div>
+    );
+  }
+
+  if (sampleData) {
+    return (
+      <div className="border-b border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        <p className="mx-auto max-w-4xl text-center">
+          <strong>Sample catalog only.</strong> These quantities are the original
+          starter list, not the current cabinet. Live stock is still in the
+          clinic database used by the Render site. Connect that database
+          (INVENTORY_DATABASE_URL) before dispensing or editing. Nothing you
+          change here is saved.
+        </p>
       </div>
     );
   }
@@ -40,9 +54,8 @@ export function SharedSyncBanner() {
                   "Changes you make here will not appear for other users."}
               </p>
               <p className="mt-1 text-xs">
-                On Render: set <code>DATABASE_URL</code> to your Neon connection
-                string (same as Branch Secretary Tool), redeploy, then visit{" "}
-                <code>/api/bootstrap-admin</code> once.
+                Check the database connection, then retry. The existing clinic
+                data is the Postgres database behind the Render service.
               </p>
             </div>
           </div>

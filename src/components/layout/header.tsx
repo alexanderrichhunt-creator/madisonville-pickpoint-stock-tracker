@@ -1,6 +1,7 @@
 "use client";
 
-import { Lock, LockOpen, LogOut, Pill, User } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Lock, LockOpen, LogOut, Pill } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useInventoryStore } from "@/hooks/use-inventory-store";
@@ -8,7 +9,8 @@ import { LoginDialog } from "@/components/admin/login-dialog";
 import { AdminMenu } from "@/components/admin/admin-menu";
 
 export function Header() {
-  const { isAuthenticatedAdmin, currentUser, dataAsOfLabel, logout } = useInventoryStore();
+  const router = useRouter();
+  const { isAuthenticatedAdmin, isStaff, currentUser, dataAsOfLabel, logout } = useInventoryStore();
 
   return (
     <header className="border-b bg-card shadow-sm">
@@ -28,32 +30,37 @@ export function Header() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isAuthenticatedAdmin && (
+          {isAuthenticatedAdmin ? (
             <Badge variant="secondary" className="gap-1">
               <LockOpen className="h-3 w-3" aria-hidden="true" />
               Admin
             </Badge>
+          ) : (
+            <Badge variant="secondary" className="gap-1">
+              <Lock className="h-3 w-3" aria-hidden="true" />
+              Staff
+            </Badge>
           )}
-          {isAuthenticatedAdmin && currentUser?.name && (
+          {currentUser?.name && (
             <span className="hidden text-sm text-muted-foreground sm:inline">
               {currentUser.name}
             </span>
           )}
-          {isAuthenticatedAdmin ? (
-            <>
-              <AdminMenu />
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={logout}
-                aria-label="Log out"
-              >
-                <LogOut className="h-4 w-4" aria-hidden="true" />
-                Logout
-              </Button>
-            </>
-          ) : (
-            <LoginDialog />
+          {isAuthenticatedAdmin && <AdminMenu />}
+          {!isAuthenticatedAdmin && <LoginDialog />}
+          {isStaff && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                await logout();
+                router.refresh();
+              }}
+              aria-label="Log out"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              Logout
+            </Button>
           )}
         </div>
       </div>

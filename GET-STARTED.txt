@@ -18,7 +18,7 @@ STEP 3: Use the app
    For admin (add/edit/delete inventory):
    - Click "Admin Login"
    - Username: admin
-   - Password: mpp2026
+   - Password: the ADMIN_INITIAL_PASSWORD in your local environment file
 
    To stop the server: close the black command window, or press Ctrl+C in it.
 

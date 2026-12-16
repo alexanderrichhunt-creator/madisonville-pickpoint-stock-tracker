@@ -27,7 +27,7 @@ export function SuggestionForm({ onSubmitted }: SuggestionFormProps) {
       return;
     }
 
-    await addSuggestion({
+    const submitted = await addSuggestion({
       name: name.trim(),
       strength: strength.trim(),
       ndc: ndc.trim() || undefined,
@@ -35,6 +35,7 @@ export function SuggestionForm({ onSubmitted }: SuggestionFormProps) {
       notes: notes.trim() || undefined,
       requestedBy: requestedBy.trim() || undefined,
     });
+    if (!submitted) return;
 
     // Reset form
     setName("");

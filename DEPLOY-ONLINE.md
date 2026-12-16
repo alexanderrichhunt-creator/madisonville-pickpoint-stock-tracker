@@ -25,7 +25,7 @@ No Google Sheets. No Neon confusion with old Streamlit desktop app.
 | `NEXT_PUBLIC_LOCAL_MODE` | **Yes** | `false` |
 | `NEXTAUTH_URL` | **Yes** | `https://your-service.onrender.com` |
 | `NEXTAUTH_SECRET` | **Yes** | Long random string (40+ chars) |
-| `ADMIN_INITIAL_PASSWORD` | Recommended | `mpp2026` |
+| `ADMIN_INITIAL_PASSWORD` | Recommended | A password you choose. Do not commit it. |
 
 **Build command:** `npm ci && npx prisma generate && npx prisma db push && npm run build`  
 **Start command:** `npm run start -- -p $PORT`
@@ -68,7 +68,7 @@ Should return `"success": true` and seed 69 medications if empty.
 ## Admin login
 
 - Username: `admin`
-- Password: value of `ADMIN_INITIAL_PASSWORD` (default `mpp2026`)
+- Password: the value of `ADMIN_INITIAL_PASSWORD` already stored for this clinic
 
 ---
 

@@ -38,8 +38,8 @@ echo Starting the app...
 echo.
 echo  Your browser will open to:  http://localhost:3000
 echo.
-echo  Admin login (optional):  admin  /  mpp2026
-echo  Dispense works without logging in.
+echo  Sign in with the shared staff account to view inventory.
+echo  Sign in with the administrator account to dispense or edit.
 echo.
 echo  Press Ctrl+C in this window to stop the server.
 echo.
