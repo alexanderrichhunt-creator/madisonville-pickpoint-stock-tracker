@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client'
 import { Pool } from 'pg'
 import { PrismaPg } from '@prisma/adapter-pg'
+import { resolveDatabaseUrl } from '@/lib/database-url'
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined
@@ -10,10 +11,11 @@ const globalForPrisma = globalThis as unknown as {
 export let isDegradedMode = false;
 
 function createPrismaClient() {
-  // During build or when DATABASE_URL is missing, return a safe proxy
+  const databaseUrl = resolveDatabaseUrl()
+  // During build or when no database is configured, return a safe proxy
   const isBuild =
     process.env.NEXT_PHASE === 'phase-production-build' ||
-    !process.env.DATABASE_URL;
+    databaseUrl === ''
 
   if (isBuild) {
     return new Proxy({} as PrismaClient, {
@@ -27,7 +29,7 @@ function createPrismaClient() {
 
   try {
     // Use the Postgres adapter so the "client" engine works with standard Postgres/Neon
-    const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+    const pool = new Pool({ connectionString: databaseUrl, max: 5 });
     const adapter = new PrismaPg(pool);
 
     const client =

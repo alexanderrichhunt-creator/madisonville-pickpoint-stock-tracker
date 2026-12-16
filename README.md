@@ -11,7 +11,7 @@ Your browser opens to **http://localhost:3000** with all 69 medications loaded.
 |--------|-----|
 | Search / filter inventory | Use the main table |
 | Dispense | Click **Admin Login**, then **Dispense** on any row |
-| Admin (add/edit/delete) | Click **Admin Login** → `admin` / `mpp2026` |
+| Admin (add/edit/delete) | Click **Admin Login** → username `admin` and the clinic administrator password |
 
 Data saves in your browser on this computer. See `GET-STARTED.txt` for more detail.
 
@@ -54,7 +54,7 @@ No Google Sheets needed. Perfect for one computer in the clinic.
 ## Admin Login
 
 - Username: `admin`
-- Password: `mpp2026`
+- Password: the value of `ADMIN_INITIAL_PASSWORD` in your local environment
 
 ---
 

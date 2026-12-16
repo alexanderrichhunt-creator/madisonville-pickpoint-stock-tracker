@@ -6,19 +6,39 @@ import { SEED_MEDICATIONS, SEED_METADATA } from '@/data/seed-data'
 import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
 import { mapActivity, mapMedication, mapSuggestion } from '@/lib/db-mappers'
+import {
+  isPublishedApp,
+  resolveDatabaseUrl,
+  usesExternalInventoryDatabase,
+} from '@/lib/database-url'
 
 function isSharedMode(): boolean {
   return process.env.NEXT_PUBLIC_LOCAL_MODE !== 'true'
 }
 
 function requireDatabaseUrl(): string {
-  const url = process.env.DATABASE_URL
+  const url = resolveDatabaseUrl()
   if (!url) {
     throw new Error(
-      'DATABASE_URL is not set on the server. Add your Neon Postgres connection string on Render (same pattern as Branch Secretary Tool).'
+      'No database is configured. On Render, set DATABASE_URL. To use the existing clinic database on Grok Build, set INVENTORY_DATABASE_URL to that same connection string.'
     )
   }
   return url
+}
+
+export async function isSampleInventoryMode(): Promise<boolean> {
+  if (!isPublishedApp() || usesExternalInventoryDatabase()) return false
+  if (resolveDatabaseUrl() === '') return false
+  const count = await prisma.medication.count()
+  return count === 0
+}
+
+async function requireLiveInventory() {
+  if (await isSampleInventoryMode()) {
+    throw new Error(
+      'These are sample quantities, not the live cabinet. Connect the existing clinic database before changing inventory.'
+    )
+  }
 }
 
 async function requireAdmin() {
@@ -52,37 +72,55 @@ export type SharedBackendStatus = {
   connected: boolean
   error?: string
   databaseConfigured: boolean
+  sampleData: boolean
+  externalDatabase: boolean
 }
 
 export async function getSharedBackendStatus(): Promise<SharedBackendStatus> {
   if (!isSharedMode()) {
-    return { mode: 'local', connected: true, databaseConfigured: false }
+    return {
+      mode: 'local',
+      connected: true,
+      databaseConfigured: false,
+      sampleData: false,
+      externalDatabase: false,
+    }
   }
 
-  const databaseConfigured = Boolean(process.env.DATABASE_URL)
+  const databaseConfigured = resolveDatabaseUrl() !== ''
   if (!databaseConfigured) {
     return {
       mode: 'shared',
       connected: false,
       databaseConfigured: false,
+      sampleData: false,
+      externalDatabase: false,
       error:
-        'DATABASE_URL is not set on Render. Add your Neon Postgres connection string (same as Branch Secretary Tool).',
+        'No database is configured. On Render, set DATABASE_URL. To use the existing clinic database on Grok Build, set INVENTORY_DATABASE_URL to that same connection string.',
     }
   }
 
   try {
     requireDatabaseUrl()
     await prisma.$queryRaw`SELECT 1`
-    return { mode: 'shared', connected: true, databaseConfigured: true }
-  } catch (error) {
+    const sampleData = await isSampleInventoryMode()
+    return {
+      mode: 'shared',
+      connected: true,
+      databaseConfigured: true,
+      sampleData,
+      externalDatabase: usesExternalInventoryDatabase(),
+    }
+  } catch {
+    console.error('Database connection check failed')
     return {
       mode: 'shared',
       connected: false,
       databaseConfigured: true,
+      sampleData: false,
+      externalDatabase: usesExternalInventoryDatabase(),
       error:
-        error instanceof Error
-          ? error.message
-          : 'Cannot connect to Neon Postgres. Check DATABASE_URL on Render.',
+        'Cannot connect to Postgres. On Render, check DATABASE_URL. To keep the existing clinic data on Grok Build, set INVENTORY_DATABASE_URL to that same connection string.',
     }
   }
 }
@@ -91,6 +129,18 @@ export async function refreshInventoryData() {
   if (!isSharedMode()) return null
 
   requireDatabaseUrl()
+  const sampleData = await isSampleInventoryMode()
+  if (sampleData) {
+    return {
+      medications: SEED_MEDICATIONS,
+      activity: [],
+      suggestions: [],
+      totalSlots: 90,
+      dataAsOf: SEED_METADATA.dataAsOf,
+      sampleData: true,
+    }
+  }
+
   await seedDatabaseIfEmpty()
 
   const [medications, activity, suggestions, settings] = await Promise.all([
@@ -106,6 +156,7 @@ export async function refreshInventoryData() {
     suggestions: suggestions.map(mapSuggestion),
     totalSlots: parseInt(settings.total_slots || '90', 10),
     dataAsOf: settings.data_as_of || SEED_METADATA.dataAsOf,
+    sampleData: false,
   }
 }
 
@@ -159,6 +210,7 @@ export async function addMedication(data: {
 }) {
   await requireAdmin()
   requireDatabaseUrl()
+  await requireLiveInventory()
 
   const id = `${data.ndc}-${data.machine}${data.drawer}${data.row}`
   const existing = await prisma.medication.findUnique({ where: { id } })
@@ -208,6 +260,7 @@ export async function updateMedication(data: {
 }) {
   await requireAdmin()
   requireDatabaseUrl()
+  await requireLiveInventory()
 
   await prisma.medication.update({
     where: { id: data.id },
@@ -236,6 +289,7 @@ export async function updateMedication(data: {
 export async function deleteMedication(id: string) {
   await requireAdmin()
   requireDatabaseUrl()
+  await requireLiveInventory()
 
   await prisma.activityLog.deleteMany({ where: { medicationId: id } })
   await prisma.medication.delete({ where: { id } })
@@ -247,6 +301,7 @@ export async function deleteMedication(id: string) {
 export async function dispense(medicationId: string, qty: number) {
   await requireAdmin()
   requireDatabaseUrl()
+  await requireLiveInventory()
 
   const med = await prisma.medication.findUnique({ where: { id: medicationId } })
   if (!med || qty <= 0 || qty > med.qty) {
@@ -279,7 +334,11 @@ export async function dispense(medicationId: string, qty: number) {
 export async function updateTotalSlots(newTotal: number) {
   await requireAdmin()
   requireDatabaseUrl()
-  await setSetting('total_slots', newTotal.toString())
+  await requireLiveInventory()
+  if (!Number.isFinite(newTotal) || newTotal < 1 || newTotal > 500) {
+    throw new Error('Total slots must be between 1 and 500.')
+  }
+  await setSetting('total_slots', Math.floor(newTotal).toString())
   revalidatePath('/')
   return true
 }
@@ -293,14 +352,38 @@ export async function addSuggestion(data: {
   requestedBy?: string
 }) {
   requireDatabaseUrl()
+  await requireLiveInventory()
+
+  const name = data.name?.trim() ?? ''
+  const strength = data.strength?.trim() ?? ''
+  if (name.length < 1 || name.length > 200) {
+    throw new Error('Medication name is required.')
+  }
+  if (strength.length < 1 || strength.length > 120) {
+    throw new Error('Strength is required.')
+  }
+  const ndc = data.ndc?.trim() || undefined
+  const notes = data.notes?.trim() || undefined
+  const requestedBy = data.requestedBy?.trim() || undefined
+  if ((ndc?.length ?? 0) > 32) throw new Error('NDC is too long.')
+  if ((notes?.length ?? 0) > 2000) throw new Error('Notes are too long.')
+  if ((requestedBy?.length ?? 0) > 120) throw new Error('Name is too long.')
+  const suggestedCount = data.suggestedCount
+  if (
+    suggestedCount != null &&
+    (!Number.isFinite(suggestedCount) || suggestedCount < 0 || suggestedCount > 100000)
+  ) {
+    throw new Error('Suggested count is invalid.')
+  }
+
   await prisma.suggestion.create({
     data: {
-      name: data.name,
-      strength: data.strength,
-      ndc: data.ndc,
-      suggestedCount: data.suggestedCount,
-      notes: data.notes,
-      requestedBy: data.requestedBy,
+      name,
+      strength,
+      ndc,
+      suggestedCount,
+      notes,
+      requestedBy,
     },
   })
   revalidatePath('/')
@@ -310,6 +393,7 @@ export async function addSuggestion(data: {
 export async function deleteSuggestion(id: string) {
   await requireAdmin()
   requireDatabaseUrl()
+  await requireLiveInventory()
   await prisma.suggestion.delete({ where: { id } })
   revalidatePath('/')
   return true
@@ -318,6 +402,7 @@ export async function deleteSuggestion(id: string) {
 export async function importInventory(data: unknown[], dataAsOf?: string) {
   await requireAdmin()
   requireDatabaseUrl()
+  await requireLiveInventory()
 
   if (!Array.isArray(data)) {
     throw new Error('Invalid inventory file format.')
@@ -327,6 +412,9 @@ export async function importInventory(data: unknown[], dataAsOf?: string) {
     (item): item is Record<string, unknown> =>
       typeof item === 'object' && item !== null
   )
+  if (records.length > 500) {
+    throw new Error('Import is limited to 500 medications.')
+  }
 
   await prisma.$transaction([
     prisma.activityLog.deleteMany(),
@@ -359,6 +447,7 @@ export async function importInventory(data: unknown[], dataAsOf?: string) {
 export async function resetToSeed() {
   await requireAdmin()
   requireDatabaseUrl()
+  await requireLiveInventory()
 
   await prisma.$transaction([
     prisma.activityLog.deleteMany(),
@@ -392,6 +481,8 @@ export async function resetToSeed() {
 
 export async function seedDatabaseIfEmpty() {
   requireDatabaseUrl()
+  // A published app without the existing clinic database must not invent stock.
+  if (isPublishedApp() && !usesExternalInventoryDatabase()) return false
   const count = await prisma.medication.count()
   if (count > 0) return false
 
@@ -426,11 +517,12 @@ export async function seedDatabaseIfEmpty() {
 export async function ensureAdminUser() {
   if (!isSharedMode()) return true
   requireDatabaseUrl()
+  if (await isSampleInventoryMode()) return false
 
-  const initialPassword = process.env.ADMIN_INITIAL_PASSWORD || 'mpp2026'
+  const initialPassword = process.env.ADMIN_INITIAL_PASSWORD?.trim() ?? ''
   const hash = await getSetting('admin_password_hash')
 
-  if (!hash) {
+  if (!hash && initialPassword !== '') {
     await setSetting('admin_password_hash', await bcrypt.hash(initialPassword, 10))
   }
 

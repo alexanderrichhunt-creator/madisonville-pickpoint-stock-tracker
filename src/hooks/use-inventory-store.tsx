@@ -59,7 +59,9 @@ interface InventoryContextValue {
 
   // Provider medication suggestions
   suggestions: MedicationSuggestion[];
-  addSuggestion: (suggestion: Omit<MedicationSuggestion, "id" | "requestedAt">) => void;
+  addSuggestion: (
+    suggestion: Omit<MedicationSuggestion, "id" | "requestedAt">
+  ) => Promise<boolean>;
   deleteSuggestion: (id: string) => void;
 
   // Conversion from suggestion to actual inventory (admin only)
@@ -85,6 +87,7 @@ interface InventoryContextValue {
 
   sharedConnected: boolean | null;
   sharedError: string | null;
+  sampleData: boolean;
   isRefreshing: boolean;
   refreshFromServer: () => Promise<void>;
 }
@@ -125,6 +128,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     isLocalMode ? true : null
   );
   const [sharedError, setSharedError] = useState<string | null>(null);
+  const [sampleData, setSampleData] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const applyRemoteData = useCallback(
@@ -152,6 +156,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
       const status = await getSharedBackendStatus();
       setSharedConnected(status.connected);
       setSharedError(status.error ?? null);
+      setSampleData(status.sampleData);
 
       if (!status.connected) {
         setMedications([]);
@@ -160,10 +165,13 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      await ensureAdminUser();
+      if (!status.sampleData) {
+        await ensureAdminUser();
+      }
       const data = await refreshInventoryData();
       if (data) {
         applyRemoteData(data);
+        setSampleData(data.sampleData);
       }
     } catch (err) {
       const message =
@@ -220,6 +228,14 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     setLastUpdated(new Date().toISOString());
   }, []);
 
+  const blockSampleEdits = useCallback((): boolean => {
+    if (!sampleData) return false;
+    toast.error(
+      "These are sample quantities, not the live cabinet. Connect the existing clinic database before changing inventory."
+    );
+    return true;
+  }, [sampleData]);
+
   const dispense = useCallback(
     async (id: string, qty: number): Promise<boolean> => {
       if (!isAdmin) {
@@ -255,6 +271,8 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         return true;
       }
 
+      if (blockSampleEdits()) return false;
+
       try {
         await serverDispense(id, qty);
         await refreshFromServer();
@@ -266,7 +284,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [medications, activity, isAdmin, updateTimestamp, refreshFromServer]
+    [medications, activity, isAdmin, updateTimestamp, refreshFromServer, blockSampleEdits]
   );
 
   const addMedication = useCallback(
@@ -288,6 +306,8 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         return true;
       }
 
+      if (blockSampleEdits()) return false;
+
       try {
         await serverAddMedication(med as Medication);
         await refreshFromServer();
@@ -299,7 +319,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [medications, updateTimestamp, refreshFromServer]
+    [medications, updateTimestamp, refreshFromServer, blockSampleEdits]
   );
 
   const updateMedication = useCallback(
@@ -313,6 +333,8 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         return true;
       }
 
+      if (blockSampleEdits()) return false;
+
       try {
         await serverUpdateMedication(med as Medication);
         await refreshFromServer();
@@ -324,7 +346,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [medications, updateTimestamp, refreshFromServer]
+    [medications, updateTimestamp, refreshFromServer, blockSampleEdits]
   );
 
   const deleteMedication = useCallback(
@@ -338,6 +360,8 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         return true;
       }
 
+      if (blockSampleEdits()) return false;
+
       try {
         await serverDeleteMedication(id);
         await refreshFromServer();
@@ -348,7 +372,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [medications, updateTimestamp, refreshFromServer]
+    [medications, updateTimestamp, refreshFromServer, blockSampleEdits]
   );
 
   const importInventory = useCallback(
@@ -396,6 +420,8 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
 
+      if (blockSampleEdits()) return false;
+
       try {
         await serverImportInventory(data as Medication[], dataAsOfLabel);
         await refreshFromServer();
@@ -407,7 +433,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [updateTimestamp, refreshFromServer]
+    [updateTimestamp, refreshFromServer, blockSampleEdits]
   );
 
   const exportInventory = useCallback(() => {
@@ -437,6 +463,8 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
       return true;
     }
 
+    if (blockSampleEdits()) return false;
+
     try {
       await serverResetToSeed();
       await refreshFromServer();
@@ -446,7 +474,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
       toast.error("Failed to reset inventory.");
       return false;
     }
-  }, [refreshFromServer]);
+  }, [refreshFromServer, blockSampleEdits]);
 
   const seedDatabaseIfEmpty = useCallback(async (): Promise<boolean> => {
     if (isLocalMode) {
@@ -523,6 +551,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
       toast.success(`Machine capacity updated to ${newTotal} slots.`);
       return;
     }
+    if (blockSampleEdits()) return;
     try {
       await serverUpdateTotalSlots(newTotal);
       await refreshFromServer();
@@ -530,7 +559,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     } catch {
       toast.error("Failed to update total slots.");
     }
-  }, [occupiedSlots, refreshFromServer]);
+  }, [occupiedSlots, refreshFromServer, blockSampleEdits]);
 
   const addSuggestion = useCallback(
     async (suggestion: Omit<MedicationSuggestion, "id" | "requestedAt">) => {
@@ -545,19 +574,23 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         setSuggestions(next);
         saveLocalSuggestions(next);
         toast.success("Suggestion submitted. Thank you!");
-        return;
+        return true;
       }
+
+      if (blockSampleEdits()) return false;
 
       try {
         await serverAddSuggestion(suggestion);
         await refreshFromServer();
         toast.success("Suggestion submitted. Thank you!");
+        return true;
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : "Failed to submit suggestion.";
         toast.error(msg.length > 120 ? msg.substring(0, 120) + "..." : msg);
+        return false;
       }
     },
-    [refreshFromServer]
+    [refreshFromServer, suggestions, blockSampleEdits]
   );
 
   const deleteSuggestion = useCallback(async (id: string) => {
@@ -568,6 +601,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
       toast.success("Suggestion removed.");
       return;
     }
+    if (blockSampleEdits()) return;
     try {
       await serverDeleteSuggestion(id);
       await refreshFromServer();
@@ -575,7 +609,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     } catch {
       toast.error("Failed to remove suggestion.");
     }
-  }, [refreshFromServer]);
+  }, [refreshFromServer, suggestions, blockSampleEdits]);
 
   const startAddingFromSuggestion = useCallback((suggestion: MedicationSuggestion) => {
     setSuggestionForAdding(suggestion);
@@ -642,6 +676,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
 
       sharedConnected,
       sharedError,
+      sampleData,
       isRefreshing,
       refreshFromServer,
     }),
@@ -676,6 +711,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
       clearSuggestionForAdding,
       sharedConnected,
       sharedError,
+      sampleData,
       isRefreshing,
       refreshFromServer,
     ]
